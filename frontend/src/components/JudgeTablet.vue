@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { data, ui, logout, syncNow } from '../store'
 import { STATUS_SHORT, type JudgeSheet, type PadKey, type SheetStatus } from '../judgeSheet'
 import type { Criterion } from '../types'
@@ -40,8 +40,28 @@ const pts = (cId: number, k: Criterion) => {
 }
 const groupTitle = computed(() => s.group.value?.name || 'Entries')
 
+/* --- Event Dropdown State --- */
+const eventMenuOpen = ref(false)
+const eventDropdownRef = ref<HTMLElement | null>(null)
+
+function selectEvent(id: number) {
+  ui.activeEvent = id
+  eventMenuOpen.value = false
+}
+
+function onDocClick(e: MouseEvent) {
+  if (eventMenuOpen.value && eventDropdownRef.value && !eventDropdownRef.value.contains(e.target as Node)) {
+    eventMenuOpen.value = false
+  }
+}
+
 /** A hardware keyboard works too: digits, decimal point, Backspace, Enter, arrows in the grid. */
 function onKey(e: KeyboardEvent) {
+  if (e.key === 'Escape' && eventMenuOpen.value) {
+    eventMenuOpen.value = false
+    e.preventDefault()
+    return
+  }
   const el = e.target as HTMLElement | null
   if (el && /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName)) return
   if (props.view !== 'one' && props.view !== 'all') return
@@ -53,8 +73,15 @@ function onKey(e: KeyboardEvent) {
   else if (props.view === 'all' && e.key === 'ArrowDown') { s.moveCell(crit.value.length); e.preventDefault() }
   else if (props.view === 'all' && e.key === 'ArrowUp') { s.moveCell(-crit.value.length); e.preventDefault() }
 }
-onMounted(() => window.addEventListener('keydown', onKey))
-onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
+
+onMounted(() => {
+  window.addEventListener('keydown', onKey)
+  document.addEventListener('click', onDocClick)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKey)
+  document.removeEventListener('click', onDocClick)
+})
 
 function show(v: View) {
   emit('view', v)
@@ -68,17 +95,90 @@ function show(v: View) {
     <!-- top bar -->
     <header class="h-[60px] shrink-0 bg-side text-side-ink px-5 flex items-center gap-4">
       <img :src="logo" alt="" class="w-8 h-8 object-contain" />
-      <div class="flex flex-col leading-tight min-w-0">
-        <span class="text-xs text-side-muted truncate">{{ ui.session?.name }}</span>
-        <select
-          v-if="data.events.length > 1" aria-label="Event"
-          class="bg-transparent display text-[17px] font-bold text-side-ink cursor-pointer max-w-[220px] truncate"
-          :value="ev?.id" @change="ui.activeEvent = Number(($event.target as HTMLSelectElement).value)"
-        >
-          <option v-for="e in data.events" :key="e.id" :value="e.id" class="text-ink">{{ e.name }}{{ e.locked ? ' (closed)' : '' }}</option>
-        </select>
-        <span v-else class="display text-[17px] font-bold truncate">{{ ev?.name }}</span>
+
+      <!-- Redesigned Event Dropdown -->
+      <div ref="eventDropdownRef" class="relative flex flex-col leading-tight min-w-0">
+        <span class="text-[11px] font-medium text-side-muted truncate px-1.5">{{ ui.session?.name }}</span>
+
+        <template v-if="data.events.length > 1">
+          <button
+            type="button"
+            aria-label="Event"
+            aria-haspopup="listbox"
+            :aria-expanded="eventMenuOpen"
+            class="group flex items-center gap-2 px-1.5 py-0.5 -ml-0.5 rounded-lg text-left transition-colors hover:bg-side-active focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            :class="eventMenuOpen ? 'bg-side-active' : ''"
+            @click="eventMenuOpen = !eventMenuOpen"
+          >
+            <span class="display text-[17px] font-bold text-side-ink max-w-[210px] truncate">
+              {{ ev?.name }}
+            </span>
+            <svg
+              class="w-4 h-4 shrink-0 text-side-muted group-hover:text-side-ink transition-transform duration-200"
+              :class="{ 'rotate-180 text-side-ink': eventMenuOpen }"
+              viewBox="0 0 20 20"
+              fill="currentColor"
+              aria-hidden="true"
+            >
+              <path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clip-rule="evenodd" />
+            </svg>
+          </button>
+
+          <Transition
+            enter-active-class="transition duration-150 ease-out"
+            enter-from-class="opacity-0 -translate-y-1 scale-[0.98]"
+            enter-to-class="opacity-100 translate-y-0 scale-100"
+            leave-active-class="transition duration-100 ease-in"
+            leave-from-class="opacity-100 translate-y-0 scale-100"
+            leave-to-class="opacity-0 -translate-y-1 scale-[0.98]"
+          >
+            <div
+              v-if="eventMenuOpen"
+              role="listbox"
+              aria-label="Select event"
+              class="absolute left-0 top-[calc(100%+10px)] z-50 w-72 p-1.5 rounded-2xl bg-surface text-ink border border-line-strong shadow-[0_18px_40px_rgba(2,6,23,0.45)] flex flex-col gap-1"
+            >
+              <div class="px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider text-muted">
+                Switch Event
+              </div>
+              <button
+                v-for="e in data.events"
+                :key="e.id"
+                type="button"
+                role="option"
+                :aria-selected="e.id === ev?.id"
+                class="w-full min-h-12 px-3 py-2 rounded-xl flex items-center justify-between gap-3 text-left transition-colors"
+                :class="e.id === ev?.id
+                  ? 'bg-accent-soft text-accent-ink font-bold'
+                  : 'text-ink hover:bg-sunken font-semibold'"
+                @click="selectEvent(e.id)"
+              >
+                <span class="truncate text-[15px]">{{ e.name }}</span>
+                <span class="flex items-center gap-2 shrink-0">
+                  <span
+                    v-if="e.locked"
+                    class="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-sunken text-muted border border-line"
+                  >
+                    Closed
+                  </span>
+                  <svg
+                    v-if="e.id === ev?.id"
+                    class="w-4 h-4 text-accent-ink"
+                    viewBox="0 0 20 20"
+                    fill="currentColor"
+                    aria-hidden="true"
+                  >
+                    <path fill-rule="evenodd" d="M16.704 4.153a.75.75 0 01.143 1.052l-8 10.5a.75.75 0 01-1.127.075l-4.5-4.5a.75.75 0 011.06-1.06l3.894 3.893 7.48-9.817a.75.75 0 011.05-.143z" clip-rule="evenodd" />
+                  </svg>
+                </span>
+              </button>
+            </div>
+          </Transition>
+        </template>
+
+        <span v-else class="display text-[17px] font-bold truncate px-1.5">{{ ev?.name }}</span>
       </div>
+
       <nav aria-label="Scoring view" class="mx-auto flex gap-1 p-1 rounded-xl bg-side-active">
         <button
           v-for="t in VIEWS" :key="t.v" :aria-current="view === t.v ? 'page' : undefined"
